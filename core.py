@@ -4,8 +4,10 @@ from math import ceil, floor
 import string
 import pandas as pd
 import numpy as np
-from pyDOE import lhs
-import matplotlib.pyplot as plt
+try:
+    import matplotlib.pyplot as plt
+except ImportError:
+    plt = None
 
 
 pip_volume_threshold = 50  # threshold for using p300 above that volume
@@ -136,35 +138,43 @@ def find_volumes_bulk(df_stock,
         success = False
 
         try:
+            volumes = np.zeros(len(df_stock) + 1)
             volumes, df_example = find_volumes(
                 well_volume,
                 components=df_stock.index,
-                stock_conc_val=df_stock['High Concentration'].values, 
+                stock_conc_val=df_stock['High Concentration'].values,
                 target_conc_val=target_conc_val[i],
                 culture_ratio=culture_ratio)
-            if not (df_example['Volumes[uL]'] >= min_tip_volume - EPS).all():
+
+            # Check only positive volumes
+            mask_pos = df_example['Volumes[uL]'] > EPS
+            if not (df_example.loc[mask_pos, 'Volumes[uL]'] >= min_tip_volume - EPS).all():
                 if verbose > 1:
                     print(f'High: Not all volumes are >={min_tip_volume} uL!')
 
                 # Find volumes smaller than min transfer volume
-                comp_small_vol = df_example[df_example['Volumes[uL]'] < min_tip_volume - EPS].index 
+                comp_small_vol = df_example[(df_example['Volumes[uL]'] > EPS) & (df_example['Volumes[uL]'] < min_tip_volume - EPS)].index
                 if verbose:
                     print(f'Compoments small: {comp_small_vol}')
                 
                 # Assign low concentrations for those components
                 for comp in comp_small_vol:
                     df_example.at[comp, 'Stock Concentration'] = df_stock.at[comp,'Low Concentration']
-                    df_conc_level.iloc[i][comp] = 'low'
+                    # Use positional assignment to avoid label collisions
+                    # when index has duplicate well names (multi-plate)
+                    col_idx = list(df_conc_level.columns).index(comp)
+                    df_conc_level.iloc[i, col_idx] = 'low'
 
                 # Recalculate  volumes
                 volumes, df_example_new = find_volumes(
-                    well_volume, 
+                    well_volume,
                     components=df_stock.index,
-                    stock_conc_val=df_example['Stock Concentration'].values, 
+                    stock_conc_val=df_example['Stock Concentration'].values,
                     target_conc_val=target_conc_val[i],
                     culture_ratio=culture_ratio)
-                
-                if not (df_example_new['Volumes[uL]'] >= min_tip_volume - EPS).all():
+
+                mask_pos_new = df_example_new['Volumes[uL]'] > EPS
+                if not (df_example_new.loc[mask_pos_new, 'Volumes[uL]'] >= min_tip_volume - EPS).all():
                     if verbose >= 1:
                         print(f'High + Low min vol: Not all volumes are >={min_tip_volume} uL!')
                 else:
@@ -185,34 +195,36 @@ def find_volumes_bulk(df_stock,
                 if water_vol > 20:
                     success_wat_num += 1
 
-        except:
+        except Exception as e:
             if verbose >= 1:
-                print('Failed High + Low min vol')
+                print(f'Failed High + Low min vol: {e}')
             pass
 
         if not success:
             try:
                 volumes, df_example = find_volumes(
-                    well_volume, 
+                    well_volume,
                     components=df_stock.index,
-                    stock_conc_val=df_stock['Low Concentration'].values, 
+                    stock_conc_val=df_stock['Low Concentration'].values,
                     target_conc_val=target_conc_val[i],
                     culture_ratio=culture_ratio)
 
-                if not (df_example['Volumes[uL]'] >= min_tip_volume - EPS).all():
+                mask_pos_low = df_example['Volumes[uL]'] > EPS
+                if not (df_example.loc[mask_pos_low, 'Volumes[uL]'] >= min_tip_volume - EPS).all():
                     if verbose >= 1:
                         print(f'Low: Not all volumes are >={min_tip_volume} uL!')
                 else:
                     if verbose > 1:
                         print('Success Low')
                     success_num += 1
+                    success = True
                     water_vol = volumes[-1]
                     if water_vol > 20:
                         success_wat_num += 1
 
-            except:
+            except Exception as e:
                 if verbose >= 1:
-                    print('Failed Low')
+                    print(f'Failed Low: {e}')
                 pass
         
         df_volumes.iloc[i] = list(volumes)
@@ -262,13 +274,17 @@ def create_media_description(series: pd.Series):
     return description[:-2]
 
 
-def designs_pairwise(art, 
-                     df_rec, 
-                     user_params, 
-#                      initial=False, 
+def designs_pairwise(art,
+                     df_rec,
+                     user_params,
+#                      initial=False,
                      df_train=None,
                      df_control=None
                     ):
+
+    if plt is None:
+        print("Warning: matplotlib not installed. Skipping designs_pairwise plot.")
+        return
 
     dim = art.num_input_var
 

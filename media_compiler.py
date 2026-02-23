@@ -2,7 +2,7 @@ import pandas as pd
 from IPython.display import display
 import matplotlib.pyplot as plt
 import numpy as np
-from pyDOE import lhs
+from doe import lhs_maximin as lhs
 import math
 
 #Magic Numbers
